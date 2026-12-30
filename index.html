@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Buoyancy & Displacement Simulation</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0b1320; color: #e2e8f0; font-family: "Segoe UI", sans-serif; display: flex; flex-direction: column; align-items: center; padding: 16px; gap: 12px; }
+    .panel { width: 940px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; background: #162235; padding: 12px 16px; border-radius: 10px; font-size: 13px; }
+    button { background: #38bdf8; color: #08121e; border: none; padding: 7px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+    button.reset { background: #475569; color: #f8fafc; }
+    label { display: flex; align-items: center; gap: 6px; }
+    canvas { background: linear-gradient(#6ec6ff, #d9f99d 46%, #8b5a2b 47%, #6f451d 100%); border-radius: 10px; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <button id="dropBtn">Drop Block</button>
+    <button id="resetBtn" class="reset">Reset</button>
+    <label>Mass (kg): <input type="range" id="mass" min="0.5" max="10" step="0.5" value="2" /><span id="massVal">2.00</span></label>
+    <label>Volume (L): <input type="range" id="vol" min="10" max="60" step="2" value="20" /><span id="volVal">20</span></label>
+    <label>Fluid ρ (kg/L): <input type="range" id="rho" min="0.5" max="2.0" step="0.1" value="1.0" /><span id="rhoVal">1.0</span></label>
+    <label>Water Fill (L): <input type="range" id="fill" min="40" max="160" step="5" value="100" /><span id="fillVal">100.00</span></label>
+  </div>
+  <canvas id="c" width="940" height="540"></canvas>
+
+  <script>
+    const c = document.getElementById("c"), ctx = c.getContext("2d");
+    const massS = document.getElementById("mass"), volS = document.getElementById("vol"), rhoS = document.getElementById("rho"), fillS = document.getElementById("fill");
+    const dropBtn = document.getElementById("dropBtn"), resetBtn = document.getElementById("resetBtn");
+
+    const g = 9.81;
+    const tank = { x: 185, y: 205, w: 580, h: 315 };
+    const scaleBox = { x: 645, y: 455, w: 100, h: 55 };
+
+    let block = { x: 310, y: 65, size: 88, vy: 0, dragging: false, offsetX: 0, offsetY: 0 };
+    let dropping = false, last = performance.now();
+
+    function sync() {
+      massVal.textContent = Number(massS.value).toFixed(2);
+      volVal.textContent = volS.value;
+      rhoVal.textContent = Number(rhoS.value).toFixed(1);
+      fillVal.textContent = Number(fillS.value).toFixed(2);
+      block.size = 64 + Number(volS.value) * 1.2;
+    }
+    sync();
+    [massS, volS, rhoS, fillS].forEach(el => el.oninput = sync);
+
+    function reset() {
+      dropping = false;
+      block.vy = 0;
+      block.x = tank.x + 125;
+      block.y = 55;
+    }
+    resetBtn.onclick = reset;
+    dropBtn.onclick = () => { dropping = true; block.vy = 0; };
+
+    c.onmousedown = e => {
+      const r = c.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      if (mx >= block.x && mx <= block.x + block.size && my >= block.y && my <= block.y + block.size) {
+        block.dragging = true; dropping = false; block.vy = 0;
+        block.offsetX = mx - block.x; block.offsetY = my - block.y;
+      }
+    };
+    window.onmousemove = e => {
+      if (!block.dragging) return;
+      const r = c.getBoundingClientRect();
+      block.x = Math.max(tank.x - 40, Math.min(tank.x + tank.w - block.size + 40, e.clientX - r.left - block.offsetX));
+      block.y = Math.max(10, Math.min(scaleBox.y - block.size, e.clientY - r.top - block.offsetY));
+    };
+    window.onmouseup = () => { block.dragging = false; };
+
+    function loop(now) {
+      const dt = Math.min((now - last) / 1000, 0.04); last = now;
+      const m = Number(massS.value), V = Number(volS.value), rho = Number(rhoS.value), baseFill = Number(fillS.value);
+      const insideX = block.x + block.size > tank.x && block.x < tank.x + tank.w;
+
+      const waterTopBase = tank.y + tank.h - (baseFill / 200) * (tank.h - 35);
+      let subFrac = 0;
+      if (insideX) {
+        const overlap = Math.max(0, Math.min(block.y + block.size, tank.y + tank.h) - Math.max(block.y, waterTopBase));
+        subFrac = Math.min(1, overlap / block.size);
+      }
+
+      const displacedL = insideX ? subFrac * V : 0;
+      const waterLevelL = baseFill + displacedL;
+      const waterTop = tank.y + tank.h - (waterLevelL / 200) * (tank.h - 35);
+
+      const weightN = m * g;
+      const buoyantN = rho * displacedL * g;
+
+      let scaleReading = 0;
+      if (!block.dragging) {
+        const netForce = weightN - buoyantN;
+        const accel = (netForce / m) * 22;
+        if (dropping || block.y > waterTop - block.size * 0.2) {
+          block.vy = (block.vy + accel * dt) * 0.96;
+          block.y += block.vy * dt;
+        }
+        const floorY = scaleBox.y - block.size;
+        if (block.y >= floorY) {
+          block.y = floorY;
+          block.vy = 0;
+          scaleReading = Math.max(0, weightN - buoyantN);
+        }
+      }
+
+      ctx.clearRect(0, 0, c.width, c.height);
+
+      // Tank walls
+      ctx.fillStyle = "#6b7280";
+      ctx.fillRect(tank.x - 14, tank.y - 12, 14, tank.h + 12);
+      ctx.fillRect(tank.x + tank.w, tank.y - 12, 14, tank.h + 12);
+      ctx.fillRect(tank.x - 14, tank.y + tank.h, tank.w + 28, 16);
+
+      // Water
+      ctx.fillStyle = "rgba(37, 99, 235, 0.58)";
+      ctx.fillRect(tank.x, waterTop, tank.w, tank.y + tank.h - waterTop);
+
+      // Volume marker
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#111"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(tank.x - 132, waterTop - 18, 102, 36, 6);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px Consolas";
+      ctx.fillText(`${waterLevelL.toFixed(2)} L`, tank.x - 120, waterTop + 5);
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath(); ctx.moveTo(tank.x - 28, waterTop); ctx.lineTo(tank.x - 2, waterTop - 12); ctx.lineTo(tank.x - 2, waterTop + 12); ctx.closePath(); ctx.fill();
+
+      // Submerged scale
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(scaleBox.x, scaleBox.y, scaleBox.w, scaleBox.h);
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px Consolas";
+      ctx.fillText(`${scaleReading.toFixed(1)} N`, scaleBox.x + 22, scaleBox.y + 34);
+
+      // Block A
+      ctx.fillStyle = "#6d4c41";
+      ctx.fillRect(block.x, block.y, block.size, block.size);
+      ctx.strokeStyle = "#3e2723"; ctx.lineWidth = 2;
+      ctx.strokeRect(block.x, block.y, block.size, block.size);
+      ctx.fillStyle = "#dc2626"; ctx.fillRect(block.x + 8, block.y + 8, 22, 22);
+      ctx.fillStyle = "#fff"; ctx.font = "bold 14px sans-serif"; ctx.fillText("A", block.x + 14, block.y + 24);
+      ctx.fillStyle = "#fff"; ctx.fillRect(block.x + 8, block.y + block.size - 30, 74, 22);
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 13px Consolas";
+      ctx.fillText(`${m.toFixed(2)} kg`, block.x + 14, block.y + block.size - 14);
+
+      // HUD
+      ctx.fillStyle = "rgba(15,23,42,0.82)";
+      ctx.fillRect(18, 16, 250, 82);
+      ctx.fillStyle = "#f8fafc"; ctx.font = "13px Consolas";
+      ctx.fillText(`Weight (mg):   ${weightN.toFixed(2)} N`, 28, 38);
+      ctx.fillText(`Buoyancy (Fb): ${buoyantN.toFixed(2)} N`, 28, 58);
+      ctx.fillText(`Displaced:     ${displacedL.toFixed(2)} L`, 28, 78);
+
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
